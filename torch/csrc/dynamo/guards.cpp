@@ -12,6 +12,7 @@
 #include <torch/csrc/Device.h>
 #include <torch/csrc/DynamicTypes.h>
 #include <torch/csrc/autograd/grad_mode.h>
+#include <torch/csrc/autograd/python_variable.h>
 #include <torch/csrc/autograd/utils/wrap_outputs.h>
 #include <torch/csrc/dynamo/guards.h>
 #include <torch/csrc/inductor/inductor_ops.h>
@@ -135,6 +136,17 @@ void set_is_in_mode_without_ignore_compile_internals(bool value) {
 
 bool get_is_in_mode_without_ignore_compile_internals() {
   return tls_is_in_mode_without_ignore_compile_internals;
+}
+
+bool is_parameter(py::handle tensor);
+
+static bool tensor_pytype_matches(PyObject* value, PyTypeObject* expected) {
+  if (Py_TYPE(value) == expected) {
+    return true;
+  }
+  return THPVariableClass &&
+      reinterpret_cast<PyObject*>(expected) == THPVariableClass &&
+      is_parameter(py::handle(value));
 }
 
 // Macro to skip addition of duplicate guards like EQUALS_MATCH
@@ -466,7 +478,7 @@ PyObject* TensorGuards_check(
   for (auto i : c10::irange(len)) {
     PyObject* item = PyTuple_GET_ITEM(args, i);
 
-    if (Py_TYPE(item) != checks[i].pytype) {
+    if (!tensor_pytype_matches(item, checks[i].pytype)) {
       Py_RETURN_FALSE;
     }
     auto insertion = unique_tensors.insert({item, nullptr});
@@ -534,7 +546,7 @@ PyObject* TensorGuards_check_verbose(
   ska::flat_hash_map<PyObject*, std::nullptr_t> unique_tensors;
   for (auto i : c10::irange(len)) {
     PyObject* item = PyTuple_GET_ITEM(args, i);
-    if (Py_TYPE(item) != checks[i].pytype) {
+    if (!tensor_pytype_matches(item, checks[i].pytype)) {
       std::stringstream fail_reason;
       PyObject* type_str =
           PyObject_Str(reinterpret_cast<PyObject*>(Py_TYPE(item)));
@@ -5046,7 +5058,7 @@ class TENSOR_MATCH : public LeafGuard {
   }
 
   bool check_nopybind(PyObject* value) override { // borrowed ref
-    if (Py_TYPE(value) != _tensor_check->pytype) {
+    if (!tensor_pytype_matches(value, _tensor_check->pytype)) {
       return false;
     }
     return _tensor_check->check(
@@ -5056,7 +5068,7 @@ class TENSOR_MATCH : public LeafGuard {
   GuardDebugInfo check_verbose_nopybind(
       PyObject* value) override { // borrowed ref
 
-    if (Py_TYPE(value) != _tensor_check->pytype) {
+    if (!tensor_pytype_matches(value, _tensor_check->pytype)) {
       std::stringstream fail_reason;
       PyObject* type_str =
           PyObject_Str(reinterpret_cast<PyObject*>(Py_TYPE(value)));
